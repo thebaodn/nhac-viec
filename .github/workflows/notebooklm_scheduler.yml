@@ -1,0 +1,66 @@
+name: NotebookLM Daily Scheduler
+
+on:
+  schedule:
+    # Buổi sáng 6h30 VN = 23:30 UTC
+    - cron: '30 23 * * *'
+    # Buổi chiều 13h20 VN = 06:20 UTC
+    - cron: '20 6 * * *'
+    # Buổi tối 20h00 VN = 13:00 UTC
+    - cron: '0 13 * * *'
+  workflow_dispatch: # Cho phép chạy thủ công bằng tay để kiểm tra
+
+jobs:
+  run-assistant:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Install uv package manager
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+          
+      - name: Install Python Dependencies & Playwright
+        run: |
+          uv venv
+          uv sync --extra browser
+          uv run playwright install chromium
+          uv pip install supabase requests
+
+      - name: Inject NotebookLM Cookies
+        run: |
+          mkdir -p ~/.notebooklm/profiles/default/
+          # Lấy chuỗi Cookie bảo mật từ GitHub Secrets và nạp vào hệ thống
+          echo '${{ secrets.NOTEBOOKLM_COOKIES }}' > ~/.notebooklm/profiles/default/storage_state.json
+
+      - name: Run AI Secretary
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          # Phân tích giờ chạy (UTC) để báo cáo đúng số ngày
+          HOUR=$(date +%H)
+          if [ "$HOUR" = "23" ]; then
+            DAYS=1
+            LABEL="Buổi sáng"
+          elif [ "$HOUR" = "06" ]; then
+            DAYS=3
+            LABEL="Buổi chiều"
+          elif [ "$HOUR" = "13" ]; then
+            DAYS=7
+            LABEL="Buổi tối"
+          else
+            DAYS=1
+            LABEL="Thủ công"
+          fi
+          
+          echo "Dang chay bao cao: $LABEL ($DAYS ngay)"
+          uv run python src/github_scheduler.py --days $DAYS --label "$LABEL"
